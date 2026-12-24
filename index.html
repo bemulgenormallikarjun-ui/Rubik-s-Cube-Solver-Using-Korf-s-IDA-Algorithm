@@ -2,22 +2,288 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="refresh" content="0; url=./frontend/" />
-    <title>Rubik's Cube Solver — Redirecting</title>
-    <style>
-        body {
-            background: #080b12;
-            color: #eef2ff;
-            font-family: system-ui, -apple-system, sans-serif;
-            display: grid;
-            place-items: center;
-            min-height: 100vh;
-            margin: 0;
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rubik's Cube Solver — Korf's IDA*</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
         }
-        a { color: #22d3ee; }
-    </style>
+    </script>
 </head>
 <body>
-    <p>Opening Rubik's Cube Solver… <a href="./frontend/">Click here if not redirected.</a></p>
+    <div class="app-shell">
+        <!-- Top Header -->
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <span></span><span></span><span></span>
+                    <span></span><span></span><span></span>
+                    <span></span><span></span><span></span>
+                </div>
+                <div>
+                    <h1>Rubik's Cube Solver</h1>
+                    <p class="subtitle">C++ Korf IDA* Engine &bull; Pattern Database Heuristics &bull; Three.js 3D Visualizer</p>
+                </div>
+            </div>
+            <div class="status-cluster">
+                <div id="backend-status" class="status-pill status-pending">
+                    <span class="dot"></span>
+                    <span id="backend-status-text">Detecting solving engine…</span>
+                </div>
+                <div id="pdb-badge" class="status-pill status-muted">PDB: —</div>
+            </div>
+        </header>
+
+        <!-- Main Workspace -->
+        <main class="workspace">
+            <!-- Left: 3D Stage -->
+            <section class="stage-card">
+                <div class="stage-header">
+                    <div class="stage-meta">
+                        <span id="cube-state-badge" class="chip chip-solved">Solved</span>
+                        <span id="scramble-depth-label" class="chip">Ready</span>
+                    </div>
+                    <div class="stage-actions">
+                        <button id="btn-reset-view" class="btn btn-ghost btn-xs" title="Reset camera angle">Reset View</button>
+                    </div>
+                </div>
+
+                <div id="cube-viewport" class="cube-viewport" aria-label="Interactive 3D Rubik's Cube">
+                    <div id="webgl-fallback" class="webgl-fallback hidden">
+                        <p>Three.js could not load (check internet connection or WebGL support).</p>
+                    </div>
+                </div>
+
+                <!-- Playback / Solution Animation Bar -->
+                <div class="playback-bar">
+                    <div class="playback-controls">
+                        <button id="btn-anim-reset" class="btn btn-icon" title="Reset animation to start" disabled>&#9198;</button>
+                        <button id="btn-anim-prev" class="btn btn-icon" title="Previous move" disabled>&#9664;</button>
+                        <button id="btn-anim-play" class="btn btn-primary btn-play" title="Play / Pause solution" disabled>
+                            <span id="play-icon">&#9654;</span> <span id="play-label">Play</span>
+                        </button>
+                        <button id="btn-anim-next" class="btn btn-icon" title="Next move" disabled>&#9654;&#10074;</button>
+                    </div>
+                    <div class="playback-progress">
+                        <div class="progress-meta">
+                            <span id="anim-step-label">Step 0 / 0</span>
+                            <span id="anim-current-move" class="mono">—</span>
+                        </div>
+                        <div class="progress-track">
+                            <div id="anim-progress-fill" class="progress-fill"></div>
+                        </div>
+                    </div>
+                    <div class="speed-control">
+                        <label for="speed-slider">Speed</label>
+                        <input id="speed-slider" type="range" min="0.5" max="3" step="0.25" value="1.5" />
+                        <span id="speed-label" class="mono">1.5x</span>
+                    </div>
+                </div>
+
+                <!-- Individual Face Move Controls -->
+                <div class="moves-deck">
+                    <div class="moves-deck-title">Manual Moves <span class="hint">Drag cube to orbit &bull; Scroll to zoom</span></div>
+                    <div id="move-buttons" class="move-grid"></div>
+                </div>
+            </section>
+
+            <!-- Right: Control & Analytics Panel -->
+            <aside class="panel-card">
+                <nav class="tabs" role="tablist">
+                    <button class="tab active" data-tab="solve" role="tab" aria-selected="true">Solver</button>
+                    <button class="tab" data-tab="input" role="tab" aria-selected="false">Manual Input</button>
+                    <button class="tab" data-tab="benchmark" role="tab" aria-selected="false">Performance</button>
+                </nav>
+
+                <!-- Tab 1: Solver -->
+                <div id="tab-solve" class="tab-pane active">
+                    <div class="section">
+                        <div class="section-row">
+                            <label for="scramble-slider">Random Scramble Depth</label>
+                            <span id="scramble-slider-val" class="mono accent">10</span>
+                        </div>
+                        <input id="scramble-slider" type="range" min="1" max="16" value="10" class="full-slider" />
+                        <div class="btn-row">
+                            <button id="btn-scramble" class="btn btn-secondary flex-1">Scramble</button>
+                            <button id="btn-reset" class="btn btn-ghost flex-1">Reset Cube</button>
+                        </div>
+                    </div>
+
+                    <div class="section">
+                        <label for="custom-scramble">Custom Scramble Sequence</label>
+                        <div class="input-group">
+                            <input id="custom-scramble" type="text" class="text-input mono" placeholder="e.g. R U R' U' F2 L D'" />
+                            <button id="btn-apply-scramble" class="btn btn-secondary">Apply</button>
+                        </div>
+                        <div id="applied-scramble-box" class="mini-readout hidden">
+                            <span class="mini-label">Current scramble:</span>
+                            <span id="applied-scramble-text" class="mono"></span>
+                        </div>
+                    </div>
+
+                    <div class="section">
+                        <label for="algo-select">Solving Algorithm</label>
+                        <select id="algo-select" class="select-input">
+                            <option value="idastar" selected>IDA* — Pattern Databases (Optimal HTM)</option>
+                            <option value="twophase">Two-Phase — Kociemba-Style (Fast, ≤ 22 Moves)</option>
+                            <option value="bfs">BFS — Breadth-First Search (Optimal, High RAM)</option>
+                            <option value="iddfs">IDDFS — Iterative Deepening DFS (Optimal, Slow)</option>
+                            <option value="dfs">DFS — Depth-Limited Search (Non-Optimal)</option>
+                        </select>
+                        <p id="algo-desc" class="helper-text">
+                            Uses f(n) = g(n) + h(n) with admissible 8-corner and dual 6-edge Pattern Databases. Guaranteed optimal HTM solution when completed.
+                        </p>
+                        <div class="solver-params">
+                            <div class="param-item">
+                                <label for="param-max-depth">Max Depth</label>
+                                <input id="param-max-depth" type="number" class="text-input mono" min="1" max="20" value="20" />
+                            </div>
+                            <div class="param-item">
+                                <label for="param-timeout">Timeout (s)</label>
+                                <input id="param-timeout" type="number" class="text-input mono" min="1" max="60" value="20" />
+                            </div>
+                        </div>
+                        <button id="btn-solve" class="btn btn-primary btn-block">
+                            <span id="solve-btn-label">Solve Cube</span>
+                        </button>
+                    </div>
+
+                    <div id="solve-error" class="alert alert-error hidden"></div>
+
+                    <div id="solution-card" class="solution-card hidden">
+                        <div class="solution-header">
+                            <div class="solution-title">
+                                <span>Solution Sequence</span>
+                                <span id="verified-badge" class="badge badge-ok">Verified &#10003;</span>
+                                <span id="optimal-badge" class="badge badge-info">Optimal</span>
+                            </div>
+                            <button id="btn-copy-solution" class="btn btn-ghost btn-xs">Copy</button>
+                        </div>
+
+                        <div id="solution-chips" class="solution-chips"></div>
+
+                        <div class="metrics-grid">
+                            <div class="metric">
+                                <span class="metric-label">Length</span>
+                                <span id="metric-length" class="metric-value mono">—</span>
+                            </div>
+                            <div class="metric">
+                                <span class="metric-label">Time</span>
+                                <span id="metric-time" class="metric-value mono">—</span>
+                            </div>
+                            <div class="metric">
+                                <span class="metric-label">Nodes Explored</span>
+                                <span id="metric-nodes" class="metric-value mono">—</span>
+                            </div>
+                            <div class="metric">
+                                <span class="metric-label">Iterations</span>
+                                <span id="metric-iter" class="metric-value mono">—</span>
+                            </div>
+                            <div class="metric">
+                                <span class="metric-label">Initial h&#8320;</span>
+                                <span id="metric-h0" class="metric-value mono">—</span>
+                            </div>
+                            <div class="metric">
+                                <span class="metric-label">Heuristic</span>
+                                <span id="metric-heur" class="metric-value mono small">—</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab 2: Manual Facelet Input -->
+                <div id="tab-input" class="tab-pane">
+                    <div class="section">
+                        <label>Color Brush (click any non-center sticker)</label>
+                        <div id="color-palette" class="color-palette"></div>
+                    </div>
+
+                    <div class="section">
+                        <div class="cube-net-wrap">
+                            <div id="cube-net" class="cube-net"></div>
+                        </div>
+                    </div>
+
+                    <div class="section">
+                        <label for="facelet-string">54-Character Facelet String (U R F D L B)</label>
+                        <textarea id="facelet-string" class="text-input mono facelet-textarea" rows="3" spellcheck="false"></textarea>
+                        <div class="btn-row">
+                            <button id="btn-validate-facelets" class="btn btn-secondary flex-1">Validate State</button>
+                            <button id="btn-load-facelets" class="btn btn-primary flex-1">Apply to 3D Cube</button>
+                        </div>
+                        <div class="btn-row">
+                            <button id="btn-sync-from-cube" class="btn btn-ghost flex-1">Sync from 3D Cube</button>
+                            <button id="btn-reset-net" class="btn btn-ghost flex-1">Reset Net</button>
+                        </div>
+                        <div id="validation-result" class="alert hidden"></div>
+                    </div>
+                </div>
+
+                <!-- Tab 3: Performance Dashboard -->
+                <div id="tab-benchmark" class="tab-pane">
+                    <div class="section">
+                        <p class="helper-text">
+                            Run live measurements directly on the active engine (local C++ Korf 3-PDB backend when running <code>node server.js</code>, or the client-side JS engine on GitHub Pages). No fabricated numbers.
+                        </p>
+                        <div class="btn-row">
+                            <button id="btn-compare-current" class="btn btn-secondary flex-1">Compare Current</button>
+                            <button id="btn-run-benchmark" class="btn btn-primary flex-1">Run Suite (d=1..8)</button>
+                        </div>
+                        <div class="solver-params" style="margin-top:8px;">
+                            <div class="param-item">
+                                <label for="bench-max-depth">Suite Max Depth</label>
+                                <input id="bench-max-depth" type="number" class="text-input mono" min="3" max="11" value="8" />
+                            </div>
+                            <div class="param-item">
+                                <label for="bench-shallow-depth">Compare Limit</label>
+                                <input id="bench-shallow-depth" type="number" class="text-input mono" min="1" max="6" value="5" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="bench-status" class="alert hidden"></div>
+
+                    <div id="compare-charts" class="section hidden">
+                        <h3 class="subhead">Explored Nodes (Log Scale)</h3>
+                        <div id="chart-nodes" class="bar-chart"></div>
+
+                        <h3 class="subhead" style="margin-top:14px;">Execution Time (ms)</h3>
+                        <div id="chart-time" class="bar-chart"></div>
+
+                        <h3 class="subhead" style="margin-top:14px;">Solution Length</h3>
+                        <div id="chart-length" class="bar-chart"></div>
+                    </div>
+
+                    <div id="bench-table-wrap" class="section hidden">
+                        <h3 class="subhead">Measured Results</h3>
+                        <div class="table-scroll">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Depth</th>
+                                        <th>Algo</th>
+                                        <th>Len</th>
+                                        <th>Nodes</th>
+                                        <th>Time (ms)</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="bench-table-body"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+        </main>
+    </div>
+
+    <script type="module" src="script.js"></script>
 </body>
 </html>
